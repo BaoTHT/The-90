@@ -41,16 +41,19 @@ public class SessionService {
         // so that customer doesn't get kicked out if they scan the QR again during their meal!
         // This is a much better user experience!
         if (table.getStatus() != TableStatus.EMPTY) {
-            // Find active session for this table
-            Optional<TableSession> activeSessionOpt = findActiveSessionByTable(table.getId());
+            // Find active session for this table (status ACTIVE and not expired)
+            Optional<TableSession> activeSessionOpt = tableSessionRepository.findAll().stream()
+                    .filter(s -> s.getTable().getId().equals(table.getId()) 
+                            && s.getStatus() == SessionStatus.ACTIVE
+                            && s.getExpiresAt().isAfter(Instant.now()))
+                    .findFirst();
+
             if (activeSessionOpt.isPresent()) {
                 TableSession existing = activeSessionOpt.get();
-                // Extend expiration
-                existing.setExpiresAt(Instant.now().plusSeconds(expireMinutes * 60L));
-                tableSessionRepository.save(existing);
-                
                 log.info("Returning existing active session for table {}", table.getTableNumber());
                 return mapToResponse(existing, table);
+            } else {
+                throw new com.the90.exception.TableConflictException("Table is occupied with a session that is not active or awaiting payment");
             }
         }
 

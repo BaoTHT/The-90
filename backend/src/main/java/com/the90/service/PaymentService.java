@@ -1,5 +1,6 @@
 package com.the90.service;
 
+import com.the90.dto.TableDto;
 import com.the90.dto.PaymentResponse;
 import com.the90.entity.*;
 import com.the90.repository.OrderRepository;
@@ -8,7 +9,6 @@ import com.the90.repository.TableSessionRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.net.URLEncoder;
@@ -24,7 +24,7 @@ public class PaymentService {
     private final TableSessionRepository tableSessionRepository;
     private final OrderRepository orderRepository;
     private final RestaurantTableRepository restaurantTableRepository;
-    private final SimpMessagingTemplate messagingTemplate;
+    private final NotificationService notificationService;
 
     @Value("${app.vietqr.bank-code}")
     private String bankCode;
@@ -64,13 +64,12 @@ public class PaymentService {
         // Get the latest pending order to derive payment reference (first 8 chars of order UUID)
         Order latestOrder = pendingOrders.get(0);
         String shortOrderId = latestOrder.getId().toString().substring(0, 8);
-        String paymentContent = "THE90-" + shortOrderId;
+        String paymentContent = ("THE90-" + shortOrderId).toUpperCase();
 
-        // Generate VietQR URL: https://img.vietqr.io/image/<BANK_ID>-<ACCOUNT_NO>-<TEMPLATE>.png?amount=<AMOUNT>&addInfo=<DESCRIPTION>&accountName=<ACCOUNT_NAME>
-        String encodedAccountName = URLEncoder.encode(accountName, StandardCharsets.UTF_8);
+        // Generate VietQR URL: https://img.vietqr.io/image/{BANK_CODE}-{ACCOUNT_NO}-compact.png?amount={total}&addInfo={content}
         String encodedContent = URLEncoder.encode(paymentContent, StandardCharsets.UTF_8);
-        String qrUrl = String.format("https://img.vietqr.io/image/%s-%s-compact2.png?amount=%d&addInfo=%s&accountName=%s",
-                bankCode, accountNo, totalAmount, encodedContent, encodedAccountName);
+        String qrUrl = String.format("https://img.vietqr.io/image/%s-%s-compact.png?amount=%d&addInfo=%s",
+                bankCode, accountNo, totalAmount, encodedContent);
 
         // Transition session and table to WAITING_PAYMENT
         session.setStatus(SessionStatus.WAITING_PAYMENT);
@@ -80,17 +79,30 @@ public class PaymentService {
         table.setStatus(TableStatus.WAITING_PAYMENT);
         restaurantTableRepository.save(table);
 
-        // Notify Staff
-        messagingTemplate.convertAndSend("/topic/staff/table-update", "Table " + table.getTableNumber() + " requested payment");
+        // Notify Staff using TableDto
+        TableDto tableDto = TableDto.builder()
+                .id(table.getId())
+                .tableNumber(table.getTableNumber())
+                .status(table.getStatus())
+                .capacity(table.getCapacity())
+                .build();
+        notificationService.notifyStaffTableUpdate(tableDto);
 
         log.info("Payment requested for table {}. Total amount: {}, Content: {}", 
                 table.getTableNumber(), totalAmount, paymentContent);
 
         return PaymentResponse.builder()
                 .qrUrl(qrUrl)
-                .amount(totalAmount)
-                .paymentContent(paymentContent)
+                .totalAmount(totalAmount)
+                .content(paymentContent)
                 .orderId(latestOrder.getId())
                 .build();
+    }
+
+    @Transactional(readOnly = true)
+    public OrderStatus getPaymentStatus(java.util.UUID orderId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new IllegalArgumentException("Order not found"));
+        return order.getStatus();
     }
 }

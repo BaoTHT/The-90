@@ -10,7 +10,7 @@ import java.util.UUID;
 @Builder
 public class PaymentResponse {
     private String qrUrl;
-    private Long amount;
-    private String paymentContent;
+    private Long totalAmount;
+    private String content;
     private UUID orderId;
 }

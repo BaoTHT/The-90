@@ -2,11 +2,13 @@ package com.the90.service;
 
 import com.the90.dto.OrderRequest;
 import com.the90.dto.OrderResponse;
+import com.the90.dto.OrderDto;
+import com.the90.dto.TableDto;
+import com.the90.dto.ItemStatusDto;
 import com.the90.entity.*;
 import com.the90.repository.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
@@ -24,7 +26,7 @@ public class OrderService {
     private final OrderDetailRepository orderDetailRepository;
     private final TableSessionRepository tableSessionRepository;
     private final ProductRepository productRepository;
-    private final SimpMessagingTemplate messagingTemplate;
+    private final NotificationService notificationService;
 
     @Transactional
     public OrderResponse createOrder(OrderRequest request, String sessionToken) {
@@ -84,10 +86,18 @@ public class OrderService {
 
         // Notify Kitchen
         OrderResponse response = mapToResponse(savedOrder, details);
-        messagingTemplate.convertAndSend("/topic/kitchen/new-order", response);
+        OrderDto orderDto = mapToDto(savedOrder, details);
+        notificationService.notifyKitchenNewOrder(orderDto);
 
         // Notify Staff
-        messagingTemplate.convertAndSend("/topic/staff/table-update", "New order placed");
+        RestaurantTable table = session.getTable();
+        TableDto tableDto = TableDto.builder()
+                .id(table.getId())
+                .tableNumber(table.getTableNumber())
+                .status(table.getStatus())
+                .capacity(table.getCapacity())
+                .build();
+        notificationService.notifyStaffTableUpdate(tableDto);
 
         log.info("Created new order {} for table {}", savedOrder.getId(), session.getTable().getTableNumber());
         return response;
@@ -133,8 +143,16 @@ public class OrderService {
         OrderResponse response = mapToResponse(order, details);
         
         // Notify kitchen & customer
-        messagingTemplate.convertAndSend("/topic/kitchen/new-order", response);
-        messagingTemplate.convertAndSendToUser(order.getSession().getSessionToken(), "/queue/order-status", response);
+        OrderDto orderDto = mapToDto(order, details);
+        notificationService.notifyKitchenNewOrder(orderDto);
+
+        ItemStatusDto itemStatusDto = ItemStatusDto.builder()
+                .orderDetailId(detail.getId())
+                .orderId(order.getId())
+                .productName(detail.getProduct().getName())
+                .status(detail.getStatus())
+                .build();
+        notificationService.notifyCustomerItemStatus(order.getSession().getSessionToken(), itemStatusDto);
         
         log.info("Updated order detail quantity from {} to {} under pessimistic lock. New order total: {}", 
                 oldQuantity, newQuantity, newTotalAmount);
@@ -154,8 +172,15 @@ public class OrderService {
         OrderResponse response = mapToResponse(detail.getOrder(), details);
 
         // Notify client privately about their order progress
+        ItemStatusDto itemStatusDto = ItemStatusDto.builder()
+                .orderDetailId(detail.getId())
+                .orderId(detail.getOrder().getId())
+                .productName(detail.getProduct().getName())
+                .status(detail.getStatus())
+                .build();
+        
         String sessionToken = detail.getOrder().getSession().getSessionToken();
-        messagingTemplate.convertAndSendToUser(sessionToken, "/queue/order-status", response);
+        notificationService.notifyCustomerItemStatus(sessionToken, itemStatusDto);
 
         log.info("Updated order detail {} status to {}", detailId, status);
         return response;
@@ -210,6 +235,32 @@ public class OrderService {
                 .note(order.getNote())
                 .createdAt(order.getCreatedAt())
                 .details(detailResponses)
+                .build();
+    }
+
+    private OrderDto mapToDto(Order order, List<OrderDetail> details) {
+        List<OrderDto.OrderDetailDto> detailDtos = details.stream()
+                .map(d -> OrderDto.OrderDetailDto.builder()
+                        .id(d.getId())
+                        .productId(d.getProduct().getId())
+                        .productName(d.getProduct().getName())
+                        .productImageUrl(d.getProduct().getImageUrl())
+                        .quantity(d.getQuantity())
+                        .unitPrice(d.getUnitPrice())
+                        .status(d.getStatus())
+                        .note(d.getNote())
+                        .build())
+                .collect(Collectors.toList());
+
+        return OrderDto.builder()
+                .id(order.getId())
+                .sessionId(order.getSession().getId())
+                .tableNumber(order.getSession().getTable().getTableNumber())
+                .totalAmount(order.getTotalAmount())
+                .status(order.getStatus())
+                .note(order.getNote())
+                .createdAt(order.getCreatedAt())
+                .details(detailDtos)
                 .build();
     }
 }
