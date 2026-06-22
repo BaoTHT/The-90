@@ -7,8 +7,7 @@ import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "restaurant_tables")
-@Getter
-@Setter
+@Data
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder

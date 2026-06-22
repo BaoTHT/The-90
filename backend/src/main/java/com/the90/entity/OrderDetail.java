@@ -9,8 +9,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "order_details")
-@Getter
-@Setter
+@Data
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder

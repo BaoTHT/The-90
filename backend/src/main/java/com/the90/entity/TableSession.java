@@ -9,8 +9,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "table_sessions")
-@Getter
-@Setter
+@Data
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
