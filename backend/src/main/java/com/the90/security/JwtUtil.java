@@ -11,7 +11,6 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Component;
-
 import javax.crypto.SecretKey;
 import java.util.Collections;
 import java.util.Date;
@@ -19,16 +18,16 @@ import java.util.List;
 
 @Component
 @Slf4j
-public class JwtTokenProvider {
+public class JwtUtil {
 
     private final SecretKey key;
     private final long accessExpiryMs;
     private final long refreshExpiryMs;
 
-    public JwtTokenProvider(
+    public JwtUtil(
             @Value("${app.jwt.secret}") String secret,
-            @Value("${app.jwt.access-expiry-minutes}") long accessExpiryMinutes,
-            @Value("${app.jwt.refresh-expiry-days}") long refreshExpiryDays) {
+            @Value("${app.jwt.access-expiry-minutes:15}") long accessExpiryMinutes,
+            @Value("${app.jwt.refresh-expiry-days:7}") long refreshExpiryDays) {
         this.key = Keys.hmacShaKeyFor(Decoders.BASE64.decode(secret));
         this.accessExpiryMs = accessExpiryMinutes * 60 * 1000;
         this.refreshExpiryMs = refreshExpiryDays * 24 * 60 * 60 * 1000;
@@ -80,23 +79,8 @@ public class JwtTokenProvider {
     }
 
     public String getUsernameFromToken(String token) {
-        Claims claims = Jwts.parserBuilder()
-                .setSigningKey(key)
-                .build()
-                .parseClaimsJws(token)
-                .getBody();
-
+        Claims claims = getClaims(token);
         return claims.getSubject();
-    }
-
-    public String getRoleFromToken(String token) {
-        Claims claims = Jwts.parserBuilder()
-                .setSigningKey(key)
-                .build()
-                .parseClaimsJws(token)
-                .getBody();
-
-        return claims.get("role", String.class);
     }
 
     public boolean validateToken(String token) {
@@ -109,13 +93,27 @@ public class JwtTokenProvider {
         return false;
     }
 
-    public Authentication getAuthentication(String token) {
-        Claims claims = Jwts.parserBuilder()
+    public Claims getClaims(String token) {
+        return Jwts.parserBuilder()
                 .setSigningKey(key)
                 .build()
                 .parseClaimsJws(token)
                 .getBody();
+    }
 
+    public long getRemainingLifetimeMs(String token) {
+        try {
+            Claims claims = getClaims(token);
+            Date expiration = claims.getExpiration();
+            long diff = expiration.getTime() - System.currentTimeMillis();
+            return diff > 0 ? diff : 0L;
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    public Authentication getAuthentication(String token) {
+        Claims claims = getClaims(token);
         String username = claims.getSubject();
         String role = claims.get("role", String.class);
 

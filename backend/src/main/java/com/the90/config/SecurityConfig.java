@@ -1,8 +1,9 @@
 package com.the90.config;
 
-import com.the90.security.JwtAuthenticationFilter;
+import com.the90.security.JwtAuthFilter;
 import com.the90.security.SessionTokenAuthenticationFilter;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpMethod;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -26,7 +27,7 @@ import java.util.Collections;
 @RequiredArgsConstructor
 public class SecurityConfig {
 
-    private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final JwtAuthFilter jwtAuthFilter;
     private final SessionTokenAuthenticationFilter sessionTokenAuthenticationFilter;
 
     @Bean
@@ -36,22 +37,26 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        // Public Endpoints
-                        .requestMatchers("/api/session/init", "/api/webhook/banking", "/api/products/**", "/api/categories/**").permitAll()
+                        // Module 2 specified Public routes
+                        .requestMatchers("/api/menu/**", "/api/session/**", "/api/payment/**", "/api/webhook/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/orders").permitAll()
+                        .requestMatchers("/api/auth/**").permitAll()
                         .requestMatchers("/ws/**").permitAll()
-                        // Guest & Staff Endpoints
-                        .requestMatchers("/api/customer/**", "/api/orders/**", "/api/payment/**").hasAnyRole("GUEST", "STAFF", "ADMIN")
-                        // Kitchen Endpoints
+                        
+                        // KITCHEN role routes
                         .requestMatchers("/api/kitchen/**").hasAnyRole("KITCHEN", "STAFF", "ADMIN")
-                        // Staff Endpoints
+                        
+                        // STAFF role routes
                         .requestMatchers("/api/staff/**").hasAnyRole("STAFF", "ADMIN")
-                        // Admin Endpoints
+                        
+                        // ADMIN role routes
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                        
                         .anyRequest().authenticated()
                 )
-                // Add token filters
+                // Add filters
                 .addFilterBefore(sessionTokenAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }
@@ -59,7 +64,7 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOriginPatterns(Collections.singletonList("*")); // NextJS or external clients
+        configuration.setAllowedOriginPatterns(Collections.singletonList("*"));
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "X-Session-Token", "Cache-Control"));
         configuration.setExposedHeaders(Collections.singletonList("X-Session-Token"));

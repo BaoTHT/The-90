@@ -3,7 +3,7 @@ package com.the90.config;
 import com.the90.entity.SessionStatus;
 import com.the90.entity.TableSession;
 import com.the90.repository.TableSessionRepository;
-import com.the90.security.JwtTokenProvider;
+import com.the90.security.JwtUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
@@ -34,7 +34,7 @@ import java.util.Optional;
 @Order(Ordered.HIGHEST_PRECEDENCE + 99)
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
-    private final JwtTokenProvider jwtTokenProvider;
+    private final JwtUtil jwtUtil;
     private final TableSessionRepository tableSessionRepository;
 
     @Override
@@ -69,8 +69,8 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                     
                     if (bearerToken != null && bearerToken.startsWith("Bearer ")) {
                         String jwt = bearerToken.substring(7);
-                        if (jwtTokenProvider.validateToken(jwt)) {
-                            Authentication auth = jwtTokenProvider.getAuthentication(jwt);
+                        if (jwtUtil.validateToken(jwt)) {
+                            Authentication auth = jwtUtil.getAuthentication(jwt);
                             accessor.setUser(auth);
                         }
                     } else {
