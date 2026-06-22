@@ -1,6 +1,7 @@
 package com.the90.controller;
 
 import com.the90.dto.ItemStatusRequest;
+import com.the90.dto.KitchenTableQueueDto;
 import com.the90.dto.OrderResponse;
 import com.the90.service.OrderService;
 import lombok.RequiredArgsConstructor;
@@ -17,8 +18,8 @@ public class KitchenController {
     private final OrderService orderService;
 
     @GetMapping("/orders")
-    public ResponseEntity<List<OrderResponse.OrderDetailResponse>> getKitchenQueue() {
-        return ResponseEntity.ok(orderService.getKitchenQueue());
+    public ResponseEntity<List<KitchenTableQueueDto>> getKitchenQueue() {
+        return ResponseEntity.ok(orderService.getKitchenQueueGrouped());
     }
 
     @PatchMapping("/item/{id}/status")

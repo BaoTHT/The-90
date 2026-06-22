@@ -44,4 +44,10 @@ public class NotificationService {
         log.info("Sending real-time notification for payment result to guest session {} via {}", sessionToken, destination);
         messagingTemplate.convertAndSend(destination, success);
     }
+
+    public void notifyCustomerSessionExpired(String sessionToken) {
+        String destination = "/user/" + sessionToken + "/queue/session-expired";
+        log.info("Sending session expired notification to guest session {} via {}", sessionToken, destination);
+        messagingTemplate.convertAndSend(destination, "Session Expired");
+    }
 }

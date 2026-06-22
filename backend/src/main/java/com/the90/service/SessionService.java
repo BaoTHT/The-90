@@ -1,16 +1,15 @@
 package com.the90.service;
 
 import com.the90.dto.SessionResponse;
-import com.the90.entity.RestaurantTable;
-import com.the90.entity.SessionStatus;
-import com.the90.entity.TableSession;
-import com.the90.entity.TableStatus;
+import com.the90.dto.StaffTableResponse;
+import com.the90.dto.TableDto;
+import com.the90.entity.*;
 import com.the90.repository.RestaurantTableRepository;
 import com.the90.repository.TableSessionRepository;
+import com.the90.repository.OrderRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,7 +25,8 @@ public class SessionService {
 
     private final TableSessionRepository tableSessionRepository;
     private final RestaurantTableRepository restaurantTableRepository;
-    private final SimpMessagingTemplate messagingTemplate;
+    private final OrderRepository orderRepository;
+    private final NotificationService notificationService;
 
     @Value("${app.session.expire-minutes:30}")
     private int expireMinutes;
@@ -74,7 +74,7 @@ public class SessionService {
         restaurantTableRepository.save(table);
 
         // Notify Staff dashboard
-        notifyTableUpdate();
+        notifyTableUpdate(table);
 
         log.info("Initialized new session for table {}", table.getTableNumber());
         return mapToResponse(savedSession, table);
@@ -102,7 +102,7 @@ public class SessionService {
         table.setStatus(TableStatus.EMPTY);
         restaurantTableRepository.save(table);
 
-        notifyTableUpdate();
+        notifyTableUpdate(table);
         log.info("Closed session {} for table {}", sessionId, table.getTableNumber());
     }
 
@@ -121,10 +121,6 @@ public class SessionService {
         
         expireSessionList(expiredActive);
         expireSessionList(expiredWaiting);
-        
-        if (!expiredActive.isEmpty() || !expiredWaiting.isEmpty()) {
-            notifyTableUpdate();
-        }
     }
 
     private void expireSessionList(List<TableSession> sessions) {
@@ -140,12 +136,21 @@ public class SessionService {
             log.info("Session {} for table {} has EXPIRED", s.getId(), table.getTableNumber());
             
             // Notify customer that session expired
-            messagingTemplate.convertAndSendToUser(s.getSessionToken(), "/queue/session-expired", "Session Expired");
+            notificationService.notifyCustomerSessionExpired(s.getSessionToken());
+            
+            // Notify staff table updated
+            notifyTableUpdate(table);
         }
     }
 
-    public void notifyTableUpdate() {
-        messagingTemplate.convertAndSend("/topic/staff/table-update", "Table Status Updated");
+    public void notifyTableUpdate(RestaurantTable table) {
+        TableDto tableDto = TableDto.builder()
+                .id(table.getId())
+                .tableNumber(table.getTableNumber())
+                .status(table.getStatus())
+                .capacity(table.getCapacity())
+                .build();
+        notificationService.notifyStaffTableUpdate(tableDto);
     }
 
     private SessionResponse mapToResponse(TableSession session, RestaurantTable table) {
@@ -158,5 +163,47 @@ public class SessionService {
                 .status(session.getStatus().name())
                 .expiresAt(session.getExpiresAt())
                 .build();
+    }
+
+    public List<StaffTableResponse> getStaffTables() {
+        List<RestaurantTable> tables = restaurantTableRepository.findAll();
+        
+        return tables.stream()
+                .map(table -> {
+                    Optional<TableSession> activeSessionOpt = findActiveSessionByTable(table.getId());
+                    StaffTableResponse.ActiveSessionInfo sessionInfo = null;
+                    
+                    if (activeSessionOpt.isPresent()) {
+                        TableSession session = activeSessionOpt.get();
+                        
+                        // Sum up total from PENDING orders
+                        List<Order> orders = orderRepository.findBySessionIdOrderByCreatedAtDesc(session.getId());
+                        long totalAmount = orders.stream()
+                                .filter(o -> o.getStatus() == OrderStatus.PENDING)
+                                .mapToLong(Order::getTotalAmount)
+                                .sum();
+                                
+                        sessionInfo = StaffTableResponse.ActiveSessionInfo.builder()
+                                .sessionId(session.getId())
+                                .sessionToken(session.getSessionToken())
+                                .status(session.getStatus().name())
+                                .expiresAt(session.getExpiresAt())
+                                .totalAmount(totalAmount)
+                                .build();
+                    }
+                    
+                    return StaffTableResponse.builder()
+                            .id(table.getId())
+                            .tableNumber(table.getTableNumber())
+                            .status(table.getStatus())
+                            .capacity(table.getCapacity())
+                            .positionX(table.getPositionX())
+                            .positionY(table.getPositionY())
+                            .qrToken(table.getQrToken())
+                            .activeSession(sessionInfo)
+                            .build();
+                })
+                .sorted(java.util.Comparator.comparing(StaffTableResponse::getTableNumber))
+                .toList();
     }
 }

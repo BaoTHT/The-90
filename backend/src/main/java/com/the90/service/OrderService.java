@@ -5,6 +5,8 @@ import com.the90.dto.OrderResponse;
 import com.the90.dto.OrderDto;
 import com.the90.dto.TableDto;
 import com.the90.dto.ItemStatusDto;
+import com.the90.dto.StaffOrderRequest;
+import com.the90.dto.KitchenTableQueueDto;
 import com.the90.entity.*;
 import com.the90.repository.*;
 import lombok.RequiredArgsConstructor;
@@ -182,6 +184,21 @@ public class OrderService {
         String sessionToken = detail.getOrder().getSession().getSessionToken();
         notificationService.notifyCustomerItemStatus(sessionToken, itemStatusDto);
 
+        // If all items are served or cancelled -> notify Staff
+        boolean allServed = details.stream()
+                .allMatch(d -> d.getStatus() == ItemStatus.SERVED || d.getStatus() == ItemStatus.CANCELLED);
+        if (allServed) {
+            RestaurantTable table = detail.getOrder().getSession().getTable();
+            TableDto tableDto = TableDto.builder()
+                    .id(table.getId())
+                    .tableNumber(table.getTableNumber())
+                    .status(table.getStatus())
+                    .capacity(table.getCapacity())
+                    .build();
+            notificationService.notifyStaffTableUpdate(tableDto);
+            log.info("All items in order {} are served/cancelled. Notifying staff.", detail.getOrder().getId());
+        }
+
         log.info("Updated order detail {} status to {}", detailId, status);
         return response;
     }
@@ -262,5 +279,117 @@ public class OrderService {
                 .createdAt(order.getCreatedAt())
                 .details(detailDtos)
                 .build();
+    }
+
+    public List<OrderResponse> getActiveOrders() {
+        List<Order> orders = orderRepository.findAll().stream()
+                .filter(o -> o.getStatus() == OrderStatus.PENDING)
+                .sorted(java.util.Comparator.comparing(Order::getCreatedAt))
+                .toList();
+
+        return orders.stream()
+                .map(o -> mapToResponse(o, orderDetailRepository.findByOrderId(o.getId())))
+                .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public OrderResponse createOrderOnBehalf(StaffOrderRequest request) {
+        TableSession session = tableSessionRepository.findById(request.getSessionId())
+                .orElseThrow(() -> new IllegalArgumentException("Invalid session ID"));
+
+        if (session.getStatus() != SessionStatus.ACTIVE) {
+            throw new IllegalStateException("Session is not active");
+        }
+        if (session.getExpiresAt().isBefore(Instant.now())) {
+            throw new IllegalStateException("Session has expired");
+        }
+
+        OrderRequest orderRequest = OrderRequest.builder()
+                .items(request.getItems())
+                .note(request.getNote())
+                .build();
+
+        return createOrder(orderRequest, session.getSessionToken());
+    }
+
+    @Transactional
+    public void deleteOrderDetail(UUID detailId) {
+        OrderDetail detail = orderDetailRepository.findById(detailId)
+                .orElseThrow(() -> new IllegalArgumentException("Order detail not found"));
+
+        if (detail.getStatus() != ItemStatus.PENDING) {
+            throw new IllegalStateException("Only pending items can be deleted");
+        }
+
+        Order order = detail.getOrder();
+        orderDetailRepository.delete(detail);
+
+        List<OrderDetail> details = orderDetailRepository.findByOrderId(order.getId());
+        if (details.isEmpty()) {
+            orderRepository.delete(order);
+            log.info("Deleted empty order {}", order.getId());
+        } else {
+            long newTotalAmount = 0L;
+            for (OrderDetail od : details) {
+                long itemPrice = od.getUnitPrice();
+                if (od.getToppings() != null) {
+                    long toppingsPrice = od.getToppings().stream()
+                            .mapToLong(ToppingOption::getPrice)
+                            .sum();
+                    itemPrice += toppingsPrice;
+                }
+                newTotalAmount += itemPrice * od.getQuantity();
+            }
+            order.setTotalAmount(newTotalAmount);
+            orderRepository.save(order);
+
+            // Notify kitchen
+            OrderDto orderDto = mapToDto(order, details);
+            notificationService.notifyKitchenNewOrder(orderDto);
+        }
+        log.info("Deleted order detail {} successfully.", detailId);
+    }
+
+    public List<KitchenTableQueueDto> getKitchenQueueGrouped() {
+        List<OrderDetail> details = orderDetailRepository.findByStatusIn(List.of(ItemStatus.PENDING, ItemStatus.COOKING));
+        
+        java.util.Map<RestaurantTable, List<OrderDetail>> groupedByTable = details.stream()
+                .collect(Collectors.groupingBy(d -> d.getOrder().getSession().getTable()));
+
+        return groupedByTable.entrySet().stream()
+                .map(entry -> {
+                    RestaurantTable table = entry.getKey();
+                    List<OrderDetail> tableDetails = entry.getValue();
+                    
+                    // Sort items by order creation time
+                    tableDetails.sort(java.util.Comparator.comparing(d -> d.getOrder().getCreatedAt()));
+
+                    List<OrderResponse.OrderDetailResponse> itemResponses = tableDetails.stream()
+                            .map(d -> OrderResponse.OrderDetailResponse.builder()
+                                    .id(d.getId())
+                                    .productId(d.getProduct().getId())
+                                    .productName(d.getProduct().getName())
+                                    .productImageUrl(d.getProduct().getImageUrl())
+                                    .quantity(d.getQuantity())
+                                    .unitPrice(d.getUnitPrice())
+                                    .toppings(d.getToppings())
+                                    .status(d.getStatus())
+                                    .note(d.getNote())
+                                    .build())
+                            .toList();
+
+                    return KitchenTableQueueDto.builder()
+                            .tableId(table.getId())
+                            .tableNumber(table.getTableNumber())
+                            .items(itemResponses)
+                            .build();
+                })
+                .sorted(java.util.Comparator.comparing(dto -> dto.getItems().isEmpty() ? Instant.MAX : 
+                        details.stream()
+                               .filter(d -> d.getId().equals(dto.getItems().get(0).getId()))
+                               .map(d -> d.getOrder().getCreatedAt())
+                               .findFirst()
+                               .orElse(Instant.MAX)))
+                .toList();
     }
 }

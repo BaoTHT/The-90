@@ -2,6 +2,7 @@ package com.the90.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.the90.dto.TableDto;
 import com.the90.entity.*;
 import com.the90.repository.OrderRepository;
 import com.the90.repository.RestaurantTableRepository;
@@ -10,7 +11,6 @@ import com.the90.repository.WebhookLogRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,7 +31,7 @@ public class WebhookService {
     private final OrderRepository orderRepository;
     private final TableSessionRepository tableSessionRepository;
     private final RestaurantTableRepository restaurantTableRepository;
-    private final SimpMessagingTemplate messagingTemplate;
+    private final NotificationService notificationService;
     private final ObjectMapper objectMapper;
 
     @Value("${app.webhook.secret}")
@@ -109,8 +109,13 @@ public class WebhookService {
             saveWebhookLog(eventId, amount, payloadBody, WebhookStatus.AMOUNT_MISMATCH, order);
             
             // Alert staff
-            messagingTemplate.convertAndSend("/topic/staff/table-update", 
-                    String.format("AMOUNT MISMATCH on table %s! Expected %d, got %d", table.getTableNumber(), expectedAmount, amount));
+            TableDto tableDto = TableDto.builder()
+                    .id(table.getId())
+                    .tableNumber(table.getTableNumber())
+                    .status(table.getStatus())
+                    .capacity(table.getCapacity())
+                    .build();
+            notificationService.notifyStaffTableUpdate(tableDto);
             
             return;
         }
@@ -135,12 +140,23 @@ public class WebhookService {
 
         // 7. Broadcast events
         // Notify guest privately
-        messagingTemplate.convertAndSendToUser(session.getSessionToken(), "/queue/payment-result", "PAID");
+        notificationService.notifyCustomerPaymentResult(session.getSessionToken(), true);
         // Notify staff payment completed
-        messagingTemplate.convertAndSend("/topic/staff/payment-done", 
-                String.format("Table %s paid %d VNĐ successfully", table.getTableNumber(), amount));
+        int tableNum = 0;
+        try {
+            tableNum = Integer.parseInt(table.getTableNumber().replaceAll("\\D+", ""));
+        } catch (Exception e) {
+            log.warn("Failed to parse table number to integer: {}", table.getTableNumber());
+        }
+        notificationService.notifyStaffPaymentDone(tableNum);
         // Notify staff table status updated
-        messagingTemplate.convertAndSend("/topic/staff/table-update", "Table status changed");
+        TableDto tableDto = TableDto.builder()
+                .id(table.getId())
+                .tableNumber(table.getTableNumber())
+                .status(table.getStatus())
+                .capacity(table.getCapacity())
+                .build();
+        notificationService.notifyStaffTableUpdate(tableDto);
 
         log.info("Successfully processed payment webhook for table {}. Order {} status is now PAID.", 
                 table.getTableNumber(), order.getId());
@@ -159,7 +175,7 @@ public class WebhookService {
 
     private void saveFailedLog(String eventId, long amount, String rawPayload, WebhookStatus status, Order order) {
         saveWebhookLog(eventId, amount, rawPayload, status, order);
-        messagingTemplate.convertAndSend("/topic/staff/table-update", "Failed processing webhook event: " + eventId);
+        log.error("Failed processing webhook event: {}", eventId);
     }
 
     private boolean verifyHmacSha256(String signatureHeader, String payload) {
@@ -200,5 +216,63 @@ public class WebhookService {
             }
         }
         return 0L;
+    }
+
+    @Transactional
+    public void confirmManual(UUID orderId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new IllegalArgumentException("Order not found"));
+
+        if (order.getStatus() == OrderStatus.PAID) {
+            log.warn("Order {} is already PAID. Skipping manual confirmation.", orderId);
+            return;
+        }
+
+        TableSession session = order.getSession();
+        RestaurantTable table = session.getTable();
+
+        // 1. Update Order status to PAID
+        order.setStatus(OrderStatus.PAID);
+        order.setPaidAt(Instant.now());
+        order.setPaymentMethod("CASH");
+        orderRepository.save(order);
+
+        // 2. Update Session status to CLOSED
+        session.setStatus(SessionStatus.CLOSED);
+        session.setClosedAt(Instant.now());
+        tableSessionRepository.save(session);
+
+        // 3. Reset Table status to EMPTY
+        table.setStatus(TableStatus.EMPTY);
+        restaurantTableRepository.save(table);
+
+        // 4. Save Webhook Log for manual cash transaction
+        saveWebhookLog("MANUAL-" + UUID.randomUUID().toString().substring(0, 8), 
+                order.getTotalAmount(), "{\"manual\": true}", WebhookStatus.PROCESSED, order);
+
+        // 5. Broadcast events
+        // Guest: notify client payment result is success
+        notificationService.notifyCustomerPaymentResult(session.getSessionToken(), true);
+        
+        // Staff: notify payment completed
+        int tableNum = 0;
+        try {
+            tableNum = Integer.parseInt(table.getTableNumber().replaceAll("\\D+", ""));
+        } catch (Exception e) {
+            log.warn("Failed to parse table number to integer: {}", table.getTableNumber());
+        }
+        notificationService.notifyStaffPaymentDone(tableNum);
+        
+        // Staff: notify table status updated
+        TableDto tableDto = TableDto.builder()
+                .id(table.getId())
+                .tableNumber(table.getTableNumber())
+                .status(table.getStatus())
+                .capacity(table.getCapacity())
+                .build();
+        notificationService.notifyStaffTableUpdate(tableDto);
+
+        log.info("Successfully confirmed manual cash payment for table {}. Order {} status is now PAID.", 
+                table.getTableNumber(), order.getId());
     }
 }

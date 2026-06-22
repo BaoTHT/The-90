@@ -105,4 +105,37 @@ public class PaymentService {
                 .orElseThrow(() -> new IllegalArgumentException("Order not found"));
         return order.getStatus();
     }
+
+    @Transactional(readOnly = true)
+    public String getTableQrUrl(Integer tableId) {
+        RestaurantTable table = restaurantTableRepository.findById(tableId)
+                .orElseThrow(() -> new IllegalArgumentException("Table not found"));
+
+        TableSession session = tableSessionRepository.findAll().stream()
+                .filter(s -> s.getTable().getId().equals(tableId) 
+                        && (s.getStatus() == SessionStatus.ACTIVE || s.getStatus() == SessionStatus.WAITING_PAYMENT)
+                        && s.getExpiresAt().isAfter(Instant.now()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("No active session found for this table"));
+
+        List<Order> orders = orderRepository.findBySessionIdOrderByCreatedAtDesc(session.getId());
+        List<Order> pendingOrders = orders.stream()
+                .filter(o -> o.getStatus() == OrderStatus.PENDING)
+                .toList();
+
+        long totalAmount = pendingOrders.stream()
+                .mapToLong(Order::getTotalAmount)
+                .sum();
+
+        String paymentContent;
+        if (!pendingOrders.isEmpty()) {
+            paymentContent = "THE90-" + pendingOrders.get(0).getId().toString().substring(0, 8).toUpperCase();
+        } else {
+            paymentContent = "THE90-T" + table.getTableNumber().toUpperCase();
+        }
+
+        String encodedContent = URLEncoder.encode(paymentContent, StandardCharsets.UTF_8);
+        return String.format("https://img.vietqr.io/image/%s-%s-compact.png?amount=%d&addInfo=%s",
+                bankCode, accountNo, totalAmount, encodedContent);
+    }
 }
