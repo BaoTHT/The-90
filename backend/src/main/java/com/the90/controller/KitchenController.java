@@ -4,6 +4,7 @@ import com.the90.dto.ItemStatusRequest;
 import com.the90.dto.KitchenTableQueueDto;
 import com.the90.dto.OrderResponse;
 import com.the90.service.OrderService;
+import com.the90.entity.ItemStatus;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -27,7 +28,12 @@ public class KitchenController {
             @PathVariable("id") UUID detailId,
             @RequestBody ItemStatusRequest statusRequest) {
         
-        OrderResponse response = orderService.updateOrderDetailStatus(detailId, statusRequest.getStatus());
+        ItemStatus status = statusRequest.getStatus();
+        if (status != ItemStatus.COOKING && status != ItemStatus.SERVED && status != ItemStatus.CANCELLED) {
+            throw new IllegalArgumentException("Kitchen can only update status to COOKING, SERVED, or CANCELLED");
+        }
+        
+        OrderResponse response = orderService.updateOrderDetailStatus(detailId, status);
         return ResponseEntity.ok(response);
     }
 }

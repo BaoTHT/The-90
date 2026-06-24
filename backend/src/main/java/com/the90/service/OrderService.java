@@ -213,6 +213,7 @@ public class OrderService {
     public List<OrderResponse.OrderDetailResponse> getKitchenQueue() {
         List<OrderDetail> items = orderDetailRepository.findByStatusIn(List.of(ItemStatus.PENDING, ItemStatus.COOKING));
         return items.stream()
+                .filter(d -> d.getOrder().getStatus() == OrderStatus.PENDING)
                 .map(d -> OrderResponse.OrderDetailResponse.builder()
                         .id(d.getId())
                         .productId(d.getProduct().getId())
@@ -351,7 +352,11 @@ public class OrderService {
     }
 
     public List<KitchenTableQueueDto> getKitchenQueueGrouped() {
-        List<OrderDetail> details = orderDetailRepository.findByStatusIn(List.of(ItemStatus.PENDING, ItemStatus.COOKING));
+        List<OrderDetail> allDetails = orderDetailRepository.findByStatusIn(List.of(ItemStatus.PENDING, ItemStatus.COOKING));
+        
+        List<OrderDetail> details = allDetails.stream()
+                .filter(d -> d.getOrder().getStatus() == OrderStatus.PENDING)
+                .collect(Collectors.toList());
         
         java.util.Map<RestaurantTable, List<OrderDetail>> groupedByTable = details.stream()
                 .collect(Collectors.groupingBy(d -> d.getOrder().getSession().getTable()));
