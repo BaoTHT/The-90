@@ -50,4 +50,10 @@ public class NotificationService {
         log.info("Sending session expired notification to guest session {} via {}", sessionToken, destination);
         messagingTemplate.convertAndSend(destination, "Session Expired");
     }
+
+    public void notifyMenuUpdate() {
+        String destination = "/topic/menu-update";
+        log.info("Sending real-time notification for menu update to {}", destination);
+        messagingTemplate.convertAndSend(destination, "Menu Updated");
+    }
 }
