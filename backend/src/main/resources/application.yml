@@ -1,0 +1,52 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: the90-backend
+
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/the90}
+    username: ${DATABASE_USERNAME:postgres}
+    password: ${DATABASE_PASSWORD:postgres}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+  data:
+    redis:
+      url: ${REDIS_URL:redis://localhost:6379}
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:dGhlOTAtc21hcnQtb3JkZXJpbmctc3lzdGVtLXNlY3JldC1rZXktMDU2Nzg5MDEyMzQ1Njc4OQ==} # 256-bit base64 secret
+    access-expiry-minutes: ${JWT_ACCESS_EXPIRY_MINUTES:15}
+    refresh-expiry-days: ${JWT_REFRESH_EXPIRY_DAYS:7}
+  
+  session:
+    expire-minutes: ${SESSION_EXPIRE_MINUTES:30}
+    
+  webhook:
+    secret: ${WEBHOOK_SECRET:sepay_webhook_secret_key_12345}
+    amount-mismatch-threshold: ${AMOUNT_MISMATCH_THRESHOLD:1000}
+
+  vietqr:
+    bank-code: ${VIETQR_BANK_CODE:MB}
+    account-no: ${VIETQR_ACCOUNT_NO:1234567890}
+    account-name: ${VIETQR_ACCOUNT_NAME:THE 90 QUAN AN VAT}
+
+cloudinary:
+  url: ${CLOUDINARY_URL:cloudinary://key:secret@cloudname}
+
+logging:
+  level:
+    org.springframework.security: INFO
+    org.hibernate.SQL: DEBUG
+    org.hibernate.type.descriptor.sql.BasicBinder: TRACE
